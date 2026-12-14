@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nanolize 的“视频一致”模式：修改方案</title>
+<meta name="description" content="给代码生成视频的仓库用的 nanolize 运行方式：不选功能、不覆盖全部行为，只验收重写前后生成的视频一致。现状分析、设计、代码改动清单和分步计划。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column. Verdict and four figures first, then what the materials say, what main does today, what the deliveries show, then the seven improvements in order of priority. */
+:root {
+  --bg: #f4f6f9; --card: #fcfcfb; --ink: #14171c; --ink-2: #474e5c; --ink-3: #6b7281;
+  --line: #dde1e8; --accent: #2a78d6; --accent-soft: #dfeafa;
+  --good-ink: #0b6b0b; --warn-ink: #7a5200; --crit-ink: #a52727;
+  --good-bg: #e4f5e4; --warn-bg: #fdf1d3; --crit-bg: #fbe3e3; --warn: #fab219;
+  --font-body: Inter, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --font-head: "Space Grotesk", Inter, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111315; --card: #1a1a19; --ink: #eceef1; --ink-2: #c0c5ce; --ink-3: #959cab;
+    --line: #2f333a; --accent: #5a9cec; --accent-soft: #162c47;
+    --good-ink: #7fd67f; --warn-ink: #f3c458; --crit-ink: #f08d8d;
+    --good-bg: #12301a; --warn-bg: #3a2d0c; --crit-bg: #3b1a1a; --warn: #c98500;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111315; --card: #1a1a19; --ink: #eceef1; --ink-2: #c0c5ce; --ink-3: #959cab;
+  --line: #2f333a; --accent: #5a9cec; --accent-soft: #162c47;
+  --good-ink: #7fd67f; --warn-ink: #f3c458; --crit-ink: #f08d8d;
+  --good-bg: #12301a; --warn-bg: #3a2d0c; --crit-bg: #3b1a1a; --warn: #c98500;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.7; }
+.page { max-width: 1000px; margin: 0 auto; padding-block: 36px 72px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 44px; }
+header { display: flex; flex-direction: column; gap: 12px; }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: .04em; color: var(--ink-3); }
+h1 { font-family: var(--font-head); font-weight: 600; font-size: clamp(25px, 4.2vw, 36px); line-height: 1.28; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--font-head); font-weight: 600; font-size: 22px; line-height: 1.3; margin: 0; text-wrap: balance; }
+h3 { font-size: 16px; font-weight: 600; margin: 0; line-height: 1.45; }
+p { margin: 0; max-width: 72ch; }
+a { color: var(--accent); }
+.lede { font-size: 16.5px; color: var(--ink-2); max-width: 72ch; }
+code, .mono { font-family: var(--font-mono); font-size: .86em; }
+code { background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--ink-2); }
+.meta b { font-weight: 500; color: var(--ink-3); }
+
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.kpi .label { font-size: 12.5px; color: var(--ink-3); }
+.kpi .value { font-family: var(--font-head); font-weight: 600; font-size: 30px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.kpi .value small { font-size: 15px; font-weight: 500; color: var(--ink-2); }
+.kpi .note { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 500; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.pill.good { background: var(--good-bg); color: var(--good-ink); }
+.pill.warn { background: var(--warn-bg); color: var(--warn-ink); }
+.pill.crit { background: var(--crit-bg); color: var(--crit-ink); }
+.pill.plain { background: var(--accent-soft); color: var(--ink); }
+.tag { display: inline-block; font-size: 12px; color: var(--ink-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; white-space: nowrap; line-height: 1.6; }
+
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { text-align: left; padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 500; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; vertical-align: bottom; }
+tr:last-child td { border-bottom: 0; }
+td.id { font-family: var(--font-head); font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td small { color: var(--ink-3); font-size: 12px; display: block; margin-top: 3px; line-height: 1.5; }
+table.wide td:nth-child(2) { min-width: 230px; }
+table.wide td:nth-child(3) { min-width: 260px; }
+table.three td { min-width: 200px; }
+table.three td:first-child { min-width: 130px; }
+table.nowrap1 td:first-child { white-space: nowrap; }
+.sub { font-size: 13px; color: var(--ink-3); max-width: 80ch; }
+
+ul.plain { margin: 0; padding-left: 1.15em; display: flex; flex-direction: column; gap: 8px; max-width: 76ch; }
+ol.plain { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 8px; max-width: 76ch; }
+
+.item { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; padding: 22px 0; border-bottom: 1px solid var(--line); }
+.item:first-child { padding-top: 2px; } .item:last-child { border-bottom: 0; padding-bottom: 2px; }
+.item .n { font-family: var(--font-head); font-weight: 600; font-size: 24px; line-height: 1.2; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.item .body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.item .head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.item dl { margin: 0; display: grid; grid-template-columns: 6.4em 1fr; gap: 10px 12px; font-size: 14px; }
+.item dt { color: var(--ink-3); font-size: 13px; padding-top: 1px; }
+.item dd { margin: 0; max-width: 74ch; min-width: 0; }
+.item dd > ul, .item dd > ol { margin-top: 8px; }
+.item dd > ul:first-child, .item dd > ol:first-child { margin-top: 0; }
+@media (max-width: 560px) { .item { grid-template-columns: 1fr; } .item dl { grid-template-columns: 1fr; gap: 2px 0; } .item dt { margin-top: 8px; } }
+
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.step { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.step b { font-family: var(--font-head); font-size: 15px; }
+.step .when { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); letter-spacing: .03em; }
+
+footer { font-size: 12.5px; color: var(--ink-3); border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+footer p { max-width: 86ch; }
+
+.panel > p { max-width: 82ch; }
+section { scroll-margin-top: 12px; }
+td .pill { margin-bottom: 2px; }
+td small { max-width: 70ch; }
+.steps.wide { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+.step .pill { align-self: flex-start; }
+.step > span.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+pre.code { margin: 0; padding: 12px 14px; background: var(--accent-soft); border-radius: 8px; overflow-x: auto; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6; white-space: pre; max-width: 100%; }
+.item dd { overflow-wrap: anywhere; }
+.item dl { grid-template-columns: 7.6em 1fr; }
+@media (max-width: 560px) { .item dl { grid-template-columns: 1fr; } }
+.item dd ul.plain { max-width: none; }
+table.fixed { table-layout: fixed; }
+table.fixed th { white-space: normal; }
+table.fixed td { min-width: 0 !important; overflow-wrap: anywhere; }
+table.fixed td.id { white-space: normal; }
+table.c2 th:nth-child(1) { width: 24%; } table.c2 th:nth-child(2) { width: 76%; }
+table.c3 { min-width: 760px; } table.c3 th:nth-child(1) { width: 18%; } table.c3 th:nth-child(2) { width: 41%; } table.c3 th:nth-child(3) { width: 41%; }
+table.c3b { min-width: 760px; } table.c3b th:nth-child(1) { width: 26%; } table.c3b th:nth-child(2) { width: 37%; } table.c3b th:nth-child(3) { width: 37%; }
+table.c4 { min-width: 860px; } table.c4 th:nth-child(1) { width: 16%; } table.c4 th:nth-child(2) { width: 28%; } table.c4 th:nth-child(3) { width: 28%; } table.c4 th:nth-child(4) { width: 28%; }
+table.c4n { min-width: 820px; } table.c4n th:nth-child(1) { width: 5%; } table.c4n th:nth-child(2) { width: 27%; } table.c4n th:nth-child(3) { width: 34%; } table.c4n th:nth-child(4) { width: 34%; }
+table.files { min-width: 820px; } table.files th:nth-child(1) { width: 30%; } table.files th:nth-child(2) { width: 12%; } table.files th:nth-child(3) { width: 58%; }
+table.time { min-width: 700px; } table.time th:nth-child(1) { width: 18%; } table.time th:nth-child(2) { width: 14%; } table.time th:nth-child(3) { width: 68%; }
+.kpi .value { font-size: 26px; line-height: 1.25; } .kpi .value small { font-size: 13.5px; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.two > div { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.flow { display: grid; grid-template-columns: 5.5em repeat(6, minmax(0, 1fr)); gap: 8px; font-size: 12.5px; min-width: 860px; }
+.flow .rowname { font-family: var(--font-head); font-weight: 600; color: var(--ink-2); display: flex; align-items: center; font-size: 13px; }
+.flow .head { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); letter-spacing: .03em; padding: 0 2px; }
+.flow .cell { border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; background: var(--card); display: flex; flex-direction: column; gap: 4px; line-height: 1.5; min-width: 0; }
+.flow .cell b { font-size: 13px; }
+.flow .cell.new { border-color: var(--accent); background: var(--accent-soft); }
+.flow .cell.gone { color: var(--ink-3); border-style: dashed; }
+.flow .cell.gone b { text-decoration: line-through; font-weight: 500; }
+.ladder { display: flex; flex-direction: column; gap: 8px; }
+.rung { display: grid; grid-template-columns: 9.5em 1fr; gap: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--card); font-size: 13.5px; }
+.rung b { font-family: var(--font-head); }
+.rung .when { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); display: block; }
+@media (max-width: 560px) { .rung { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="eyebrow">NANOLIZE · 产物模式 · 代码生成视频的仓库 · 修改方案 · 第一版 · 2026-12-14</div>
+  <h1>让 nanolize 只对“生成的视频一致”负责：给代码生成视频的仓库用的运行方式</h1>
+  <p class="lede">您希望对代码生成视频的仓库做 nanolize 时，不去覆盖所有行为，不让使用者选择功能，只要求重写前后生成的视频一致。这一页回答四件事：现在的 nanolize 在这样的仓库上实际是怎么跑的；为什么它需要另一种跑法；这种跑法怎么设计、要改哪些代码、分几步；分支和拉取请求怎样落到之前的私有仓库。这是一份方案，<b>没有改动任何代码</b>，等您确认之后再动手。</p>
+  <div class="meta">
+    <span><b>分析的代码</b> 公开仓库 <code>main</code> <code>406c2eb1</code></span>
+    <span><b>依据</b> 一次真实运行的记录（只读），三份代码清点，五个小实验</span>
+    <span><b>真实运行的数字截至</b> 2026-12-14 12:40 UTC，作业仍在进行</span>
+  </div>
+</header>
+
+<section id="summary">
+  <div class="kpis">
+    <div class="kpi"><span class="label">那次运行里，选择功能之后仍保留的源码</span><span class="value">98.5%</span><span class="note">整个仓库就是一个产物，选择页上没有可选的东西</span></div>
+    <div class="kpi"><span class="label">开始重写之前的冻结</span><span class="value">88.5 <small>分钟</small></span><span class="note">同一部片子完整渲染 8 次，另有 4 次半途失败；为叶子设计测试这一步没有目标</span></div>
+    <div class="kpi"><span class="label">第一次比较</span><span class="value">编译不过</span><span class="note">14 个作者会话写完 57 万 token 之后才第一次遇到真正的编译脚本。作者被要求不照抄原版，也无法运行原版</span></div>
+    <div class="kpi"><span class="label">给一份 1080p 成片取指纹</span><span class="value">26 <small>秒</small></span><span class="note">2,946 帧和 5,754 段音频各一个哈希。换了封装的文件字节不同，指纹相同</span></div>
+  </div>
+
+  <div class="panel">
+    <h3>结论</h3>
+    <ul class="plain">
+      <li><b>您的判断是对的：这类仓库需要一种很不一样的跑法。</b>现在的流程建立在四个假设上：功能可以拆开让人选；行为由测试表达；测试要对作者保密；重写就是重新实现。在代码生成视频的仓库上这四条都不成立。那次真实运行里，主持的智能体照着技能文档走完了每一步，流程的大部分环节却没有东西可抓（第 1 节）。</li>
+      <li><b>最根本的冲突在重写这一步。</b>作者被要求“写自己的实现，不要把原版的函数体写下来”，而成片逐位一致要求浮点运算的顺序一点不变。小实验显示：把一个算式换成数学上等价的写法，或者源码不动只换一个编译选项，成片就不一致了（第 2 节实验四）。</li>
+      <li><b>方案是增加一种“产物模式”</b>，入口是 <code>product=video</code>，不改动现有的运行方式（第 3 节）：
+        <ul class="plain">
+          <li><b>契约是产物。</b>清单里声明渲染命令和输出文件；验证方在原版上渲染，给成片取指纹并封存；候选版本渲染同样的命令，指纹必须相同。</li>
+          <li><b>没有选择页。</b>范围由一次带跟踪的渲染量出来：渲染时读过的文件留下，没读过的不在新版本里。输入命令就是授权，作业直接开始。</li>
+          <li><b>从原版出发逐步精简。</b>第一个候选就是原版本身。每个作者在原代码上减自己那个单元，能编译、能运行、能自己对比；每一层之后作业都比一次成片，变了就定位到单元，修不好就退回。</li>
+          <li><b>不会带着不一致的成片交付。</b>最坏的结果是代码没有减到目标那么小。</li>
+        </ul>
+      </li>
+      <li><b>要说在前面的代价：压缩比多半到不了 50%。</b>逐位一致限制了能化简到什么程度。能确定的收益是去掉产物用不到的代码和重复的代码；其余要看真实运行（第 3 节 F，第 8 节）。如果您可以接受“看不出差别”而不是“完全相同”，空间会大得多，这是第 7 节的第一个问题。</li>
+      <li><b>分四步，前三步合起来是完整的产物模式</b>：能比、不用选、能减；第四步是补强（第 5 节）。源码约七千行，测试约五千五百行，是粗估。</li>
+      <li><b>分支和拉取请求放在之前的私有仓库里</b>，以公开仓库最新的 <code>main</code> 为起点，公开仓库不动（第 6 节）。</li>
+      <li><b>有九件事要您决定</b>（第 7 节）。您确认并明确说开始之后，我再动手。</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>这一页的内容</h3>
+    <div class="scroll"><table>
+      <tbody>
+        <tr><td class="id"><a href="#case">1. 现在是怎么跑的</a></td><td>一次真实运行的时间线和数字；标准流程在十个地方不合适，每条带记录里的事实和代码里的原因</td></tr>
+        <tr><td class="id"><a href="#why">2. 差在哪里</a></td><td>两类仓库的对照表；五个小实验说明“一致”在技术上意味着什么</td></tr>
+        <tr><td class="id"><a href="#plan">3. 方案</a></td><td>六个阶段的对照；十个部分：入口、产物契约、视频指纹、冻结、范围和单元、重写、验证和定位、防作弊、交付、运行页</td></tr>
+        <tr><td class="id"><a href="#code">4. 代码改动清单</a></td><td>新增的文件、要改的文件和位置、会被碰到的钉住文本的测试</td></tr>
+        <tr><td class="id"><a href="#steps">5. 分步和验收</a></td><td>四步各做什么、怎样算做完、大概多大</td></tr>
+        <tr><td class="id"><a href="#branch">6. 分支和拉取请求</a></td><td>两个仓库现在的关系，建议的做法</td></tr>
+        <tr><td class="id"><a href="#decide">7. 需要您决定的事</a></td><td>九条，每条有建议和别的选法</td></tr>
+        <tr><td class="id"><a href="#limits">8. 没有验证的地方</a></td><td>方案里还没有验证的；每组数字怎样得到</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section id="case">
+  <h2>1. 现在的 nanolize 在这类仓库上实际是怎么跑的</h2>
+  <p>您让另一个智能体用公开仓库的 nanolize 1.0 对一个代码生成视频的仓库跑了一次标准流程。它的会话记录和作业记录我都读了（只读，没有碰那次运行）。这一节是从记录里得到的事实，后面的方案都以它为依据。</p>
+
+  <div class="panel">
+    <h3>这个仓库</h3>
+    <ul class="plain">
+      <li>一部用 C++ 写的程序化短片：20 个镜头，2,946 帧，24 帧每秒，122.75 秒，带立体声配乐。每个场景是一个独立的 C++ 程序，把原始帧通过管道交给 ffmpeg 编码，最后合成一个 MP4。</li>
+      <li>nanolize 量到的大小：233 个源码文件，39,661 行，768,867 个 token。</li>
+      <li>要保住的东西只有一句话：用尽可能少的代码，从源码生成和原来完全一致的成片，默认 2160×1080，也支持 4K 和其他宽度。</li>
+      <li>仓库没有原作者写的测试。主持运行的智能体自己写了一条渲染命令和一个验收程序（解码后逐帧、逐段音频比较 SHA-256），再把它们包成 5 个检查交给 nanolize。</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>时间线</h3>
+    <div class="scroll"><table class="fixed time">
+      <thead><tr><th>阶段</th><th>用时</th><th>发生了什么</th></tr></thead>
+      <tbody>
+        <tr><td class="id">预检</td><td>42 分钟</td><td>试跑做了四次。前三次都失败在同一件事上：渲染命令要自己向集群调度器提交任务，而检查是在沙箱里跑的，沙箱里没有网络，也看不到调度器的认证服务。最后是给三个渲染检查关掉沙箱才通过。期间为了适配工具，原版代码被改了两次（见下表第 8 条）。</td></tr>
+        <tr><td class="id">选择功能</td><td>等人提交</td><td>审阅页列出 23 个“功能”等人选择并提交。实际上没有可选的东西：保留的 17 个占源码的 98.5%，去掉的 6 个辅助工具只占 1.15%（27 个文件，594 行）。</td></tr>
+        <tr><td class="id">冻结</td><td>88.5 分钟</td><td>完整渲染全片 8 次，另有 4 次在编译和光照计算之后才失败。为每个功能设计测试这一步没有运行（原因码 <code>no_target</code>）。一行代码都还没有开始重写。</td></tr>
+        <tr><td class="id">第一次重写</td><td>93.7 分钟</td><td>14 个作者会话分 5 层写完，共 651 次模型请求，约 7,940 万 token（其中 7,634 万是缓存命中）。期间没有任何一次编译或比较是由 nanolize 做的。</td></tr>
+        <tr><td class="id">第一次比较</td><td>71 秒</td><td>候选版本编译不过，三个渲染检查全部失败。记录里留下的是验收脚本的 Python 报错，编译器自己的报错没有留下来。控制器花了一轮去弄清楚该从哪里查起。</td></tr>
+        <tr><td class="id">之后</td><td>进行中</td><td>到 12:40 UTC：一个评审会话靠读代码判断出是四个头文件里的写法不被那台机器的编译器接受；第一次修复改了 4 个文件，存为第 18 个候选；第二次完整比较从 12:29 开始，还没有结果。</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><span class="label">选择之后仍然保留的源码</span><span class="value">98.5%</span><span class="note">整个仓库就是一个产物。选择功能只去掉了 1.15%</span></div>
+    <div class="kpi"><span class="label">冻结阶段渲染全片的次数</span><span class="value">8 <small>次完整 + 4 次半途失败</small></span><span class="note">同一部片子在 3 种尺寸上重复渲染；12 次从头编译和计算光照，估计占 88 分钟里的 48 分钟左右</span></div>
+    <div class="kpi"><span class="label">第一次重写之后的大小</span><span class="value">74.4%</span><span class="note">目标是 50%。与原版重合的行只有 4%，也就是几乎全部是重新敲了一遍</span></div>
+    <div class="kpi"><span class="label">原版里字节完全相同的重复文件</span><span class="value">8.1%</span><span class="note">25 组、51 个文件，61,832 个 token。省下的那四分之一里，约三分之一来自这里，不需要模型</span></div>
+  </div>
+
+  <div class="panel">
+    <h3>标准流程在哪些地方不合适</h3>
+    <p>每一条都对得上作业记录或者 nanolize 的代码位置。“原因在哪”一栏说的是 <code>406c2eb1</code> 上的代码。</p>
+    <div class="scroll"><table class="fixed c3">
+      <thead><tr><th>现象</th><th>记录里的事实</th><th>原因在哪</th></tr></thead>
+      <tbody>
+        <tr><td class="id">1. 没有可选的功能</td><td>主持的智能体按场景文件夹造了 16 个“功能”，再造一组占 1.15% 的可去掉的工具，流程才有图可画</td><td>清单至少要有一个必选功能，每个选中的叶子都要有检查指向它（<code>capabilities.py:616</code>，<code>execution_readiness.py:320</code>）</td></tr>
+        <tr><td class="id">2. 证据模型抓不住东西</td><td>14 个叶子被记为“有效，但没有动态证据”；13 个场景叶子的敲除结果是“无法评估”；测试设计没有目标</td><td>敲除只对 Python 函数、或者有构建外壳的库成立；带 <code>main</code> 的场景程序两样都不是（<code>leaf_test_validity.py:1879</code>，<code>leaf_test_design.py:6756</code>）</td></tr>
+        <tr><td class="id">3. 同一部片子渲染很多遍</td><td>比较输出的检查在原版上跑两遍，再到另一个目录探测一遍；范围试验把全部检查在少了 27 个无关文件的树上再跑一遍</td><td>这些重复是为“输出稳不稳、依不依赖目录、删掉的功能会不会连累别人”设计的（<code>verification.py:2515</code>，<code>scope_baseline.py</code>）。对一个确定性的渲染来说，一次两地渲染就能回答</td></tr>
+        <tr><td class="id">4. 渲染命令自己去找调度器</td><td>沙箱里先是域名解析失败，再是认证失败；探测用的副本放在登录机的临时目录，计算节点看不到；两次渲染被分到没有 AVX-512 的节点上，程序是在登录机上按本机指令集编译的，直接崩溃</td><td>一批检查固定是一个节点、一个任务（<code>check_executor.py:3521</code>）；沙箱有意隐藏调度器（<code>confinement.py:33</code>）；副本和导出在节点自己的磁盘上；节点类别只认 CPU 型号名，不认指令集</td></tr>
+        <tr><td class="id">5. “逐位一致”和“写你自己的实现”互相矛盾</td><td>作者拿到的提示里没有“像素、帧、视频、哈希”这些词；每个场景的“事实”只有一两行；作者自己说“像素是否一致未验证”。结果是：没有重复文件可利用的场景，重敲出来是原来大小的 86% 到 93%</td><td>作者的规则是“不要把原版的函数体写下来”“不要运行借给你的文件”，并按与原版的重合度衡量（<code>prompts.json</code> 的 <code>own_implementation</code>、<code>author.prompt.conduct</code>；重合度默认只报告不拦截）</td></tr>
+        <tr><td class="id">6. 作者没法编译</td><td>14 个会话里有 12 个报找不到字体库的头文件；工具链的位置没有告诉任何一个作者。有作者自己用 <code>-ffast-math -march=native</code> 编译来自查</td><td>C++ 没有作者自查脚本；检查的环境变量和构建方式属于验证方，不给作者</td></tr>
+        <tr><td class="id">7. 第一次比较在全部写完之后</td><td>57 万 token 的 C++ 写完之后才第一次遇到真正的编译脚本，在其中一个场景上就停了</td><td>候选只由生成的文件组成，写了一部分的候选不是能跑的树，所以主线只在“每个范围都写完”时比较（<code>rewrite.py:2187</code>，<code>advice.py:1556</code>）</td></tr>
+        <tr><td class="id">8. 为了适配工具改了原版</td><td>48 个 <code>.hx</code> 头文件被改名成 <code>.hpp</code>，否则不计入代码量；渲染入口加了一层保护，否则“试着导入 Python 模块”的探测会失败</td><td>是不是源码按后缀表判断（<code>repository.py:53</code>）；试跑会导入选中的 Python 模块</td></tr>
+        <tr><td class="id">9. 失败信息到不了修复</td><td>修复方只知道“检查 3、4、5 退化了，退出码 1”</td><td>反馈只给分类，不给输出；逐行差异只对 <code>python -c</code> 形式的检查读取；一个映射到全部功能的检查失败时，只能发起一次面向整个选择的修复（<code>repair_policy.py:790</code>，<code>advice.py:1585</code>）</td></tr>
+        <tr><td class="id">10. 跑不了的代码也被重写</td><td>作者把 macOS 上才用的三个程序和六个着色器也重写了一遍，这台机器上没有任何检查能运行它们</td><td>规则要求“保留为别的硬件或平台服务的分支和后端”</td></tr>
+      </tbody>
+    </table></div>
+    <p class="sub">这些都不是那次运行操作不当。主持的智能体做的每一步都在照着技能文档走；是流程的几个基本假设（功能可以拆、行为由测试表达、测试要对作者保密、重写就是重新实现）在这类仓库上不成立。</p>
+  </div>
+</section>
+
+<section id="why">
+  <h2>2. 这类仓库和一般仓库差在哪里</h2>
+  <p>nanolize 现在的流程是为“一个库有很多功能，使用者只想留下其中一部分”设计的。代码生成视频的仓库是另一种东西：它只有一个产物，验收标准天然存在而且公开，就是原版程序自己渲染出来的那部片子。下面这张表是两者的对照，也是方案里每一处改动的出发点。</p>
+
+  <div class="panel">
+    <div class="scroll"><table class="fixed c3">
+      <thead><tr><th></th><th>一般仓库（现在的流程）</th><th>代码生成视频的仓库（新的运行方式）</th></tr></thead>
+      <tbody>
+        <tr><td class="id">要保住什么</td><td>使用者选中的那些功能的行为</td><td>产物：指定命令渲染出来的视频</td></tr>
+        <tr><td class="id">范围谁来定</td><td>使用者在选择页上勾选，再提交</td><td>产物自己定：渲染时用到的代码就是范围，用不到的不在新版本里。没有选择页</td></tr>
+        <tr><td class="id">验收的证据</td><td>原有的测试，加上设计者为每个叶子写的测试</td><td>解码后的每一帧、每一段音频、每一个时间戳都和原版的成片相同</td></tr>
+        <tr><td class="id">证据是否对作者保密</td><td>保密。作者看不到测试，防止背答案</td><td>没有可保密的：标准就是原版的输出。防作弊靠别的办法（第 3 节 G）</td></tr>
+        <tr><td class="id">重写是什么</td><td>在空白工作区里按语义契约重新实现，不许照抄原版</td><td>在原代码上做不改变数值的精简。逐位一致要求浮点运算的顺序不变，重新实现做不到</td></tr>
+        <tr><td class="id">什么时候验证</td><td>全部范围写完之后做第一次比较</td><td>每一步之后都验证；候选版本始终是能渲染的完整程序</td></tr>
+        <tr><td class="id">失败怎么定位</td><td>失败的测试指向它所属的功能</td><td>哪一步之后成片变了，就是哪一步的问题；再加上“哪些帧不同”</td></tr>
+        <tr><td class="id">验证不了的代码</td><td>默认原样保留，不计入压缩比</td><td>不存在这种代码：影响画面的代码都被成片验到，不影响的不在新版本里</td></tr>
+        <tr><td class="id">最坏的结果</td><td>带着失败的检查交付</td><td>成片始终一致，只是代码没有减到目标那么小</td></tr>
+        <tr><td class="id">对结果的说法</td><td>选中的检查通过，不声称语义等价</td><td>声明的那几条命令的成片一致。除此之外的行为（帮助信息、报错文字、别的平台）一概不保证，报告里写明</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="panel">
+    <h3>“一致”在技术上意味着什么：五个小实验</h3>
+    <p>这些实验都在这台机器上用系统自带的 ffmpeg 4.4 做的，脚本和结果留在方案的工作目录里。它们决定了第 3 节里好几处设计。</p>
+    <div class="scroll"><table class="fixed c3">
+      <thead><tr><th>实验</th><th>结果</th><th>对方案的意义</th></tr></thead>
+      <tbody>
+        <tr><td class="id">一、给成片取指纹</td><td>用 ffmpeg 自带的逐帧哈希输出，一次解码就得到每一帧和每一段音频的 SHA-256 以及时间戳。那部短片的三份成片各有 2,946 帧和 5,754 段音频；取指纹用时 1.5 秒（384 宽）、26 秒（1080p）、77 秒（4K），登录机 4 核。三种尺寸的音频指纹完全相同。1080p 那份的 2,946 个逐帧哈希，和那次运行里另一个智能体自己的验收程序记录的参考哈希逐帧相同</td><td>比较器不需要自己写解码，也不需要保存原始帧。一份指纹不到 1 MB，可以随契约封存</td></tr>
+        <tr><td class="id">二、文件字节不同，内容相同</td><td>把一份成片原样换一个封装（改一条标题元数据），文件的 SHA-256 变了，指纹完全相同</td><td>不能要求文件逐字节相同：容器里的元数据不属于内容。标准应当是解码后的内容和时间戳</td></tr>
+        <tr><td class="id">三、局部差异会被编码扩散</td><td>合成两段视频，只在编码前的第 100 到 103 帧里改动一个 6×6 像素的小块。解码后不同的是第 100 到 143 帧，共 44 帧，一直到下一个关键帧；差异最大的帧不是被改动的那几帧</td><td>从成片能可靠知道的是“从哪一帧开始不同”，不是“哪些帧有问题”。要精确定位，得靠每一步之后都验证</td></tr>
+        <tr><td class="id">四、等价的改写并不等价</td><td>在一个小的场景程序上：把 <code>sqrt(u*u+v*v)</code> 换成 <code>hypot(u,v)</code>，48 帧里有 3 帧、共 12 个通道值差 1 级；把 <code>x/w-0.5</code> 写成 <code>(x-0.5*w)/w</code>，48 帧全部不同；源码不动、只把编译选项换成 <code>-march=native</code> 或 <code>-ffast-math</code>，48 帧全部不同。<code>-O0</code> 和 <code>-O3</code> 之间没有差别。<br>渲染成片之后：改写算式的那一种和换成 <code>-march=native</code> 的那一种，成片在这个场景的全部帧上不同；<code>hypot</code> 那一种的 12 个值被编码吸收，成片相同</td><td>作者必须得到明确的规则：保持浮点运算的顺序、数学函数和编译选项。原版和候选必须在同一类机器上、用同样的方式编译。肉眼看不出的差别也会被判为不一致，这是“完全一致”的代价（第 7 节第 1 条）</td></tr>
+        <tr><td class="id">五、渲染时到底用了哪些文件</td><td>做了一个极小的样例工程（两个 C 场景程序、一个配乐脚本、一个没用到的后端、一个预览工具）。用 strace 跟踪一次渲染：启动了 19 个进程；读过的源文件正好是 5 个，没读过的正好是那 3 个无关文件。带内核过滤的 strace 没有可测的额外开销（1.52 秒对 1.58 秒；13.0 秒对 13.5 秒），不带过滤时慢 17 倍</td><td>范围可以量出来，不需要人或模型去划分功能。跟踪还顺带给出了产物是由哪些程序、按什么参数拼起来的</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section id="plan">
+  <h2>3. 方案：产物模式</h2>
+  <p>给 nanolize 增加一种运行方式，暂名“产物模式”，入口是 <code>$nanolize &lt;文件夹&gt; product=video</code>。它不改动现有的运行方式：不带这个选项的运行，行为、配置和结果都和现在一样。下面先用一张图对照六个阶段各变成什么，再分十个部分说明。每个部分都写了今天的代码是怎样的、要改成什么、依据是什么。</p>
+
+  <div class="panel">
+    <h3>六个阶段的对照</h3>
+    <div class="scroll"><div class="flow">
+      <div></div>
+      <div class="head">01 发现</div><div class="head">02 选择范围</div><div class="head">03 冻结</div><div class="head">04 重写</div><div class="head">05 验证和修复</div><div class="head">06 交付</div>
+      <div class="rowname">现在</div>
+      <div class="cell"><b>画功能图</b>主持的智能体读代码，写出功能、检查和它们的对应关系，装测试环境，试跑</div>
+      <div class="cell"><b>人来选</b>选择页上勾选功能，按提交</div>
+      <div class="cell"><b>冻结行为</b>检查在原版上反复跑；敲除；为叶子设计测试；范围试验</div>
+      <div class="cell"><b>重新实现</b>空白工作区，按范围分层写完全部</div>
+      <div class="cell"><b>整体比较</b>全部写完后第一次比较；失败按功能归因，最多修 6 次</div>
+      <div class="cell"><b>交付</b>通过的检查数、压缩比、缺口</div>
+      <div class="rowname">产物模式</div>
+      <div class="cell new"><b>找到产物</b>找出渲染命令；在原版上小规模渲染两次并跟踪，得到范围和单元</div>
+      <div class="cell new"><b>不需要人</b>页面上显示产物契约，作业直接开始</div>
+      <div class="cell new"><b>冻结成片</b>每条命令在原版上渲染，取指纹，确认可复现，记下机器类别</div>
+      <div class="cell new"><b>逐步精简</b>从原版出发，每个单元在原代码上减，不改数值</div>
+      <div class="cell new"><b>每步都比</b>每一层之后比小规模成片，变了就定位到单元并退回；最后比全部尺寸</div>
+      <div class="cell new"><b>交付</b>逐条命令的成片一致表、代码量、没有保证的东西</div>
+    </div></div>
+  </div>
+
+  <div class="panel">
+    <div class="item">
+      <span class="n">A</span>
+      <div class="body">
+        <div class="head"><h3>入口：一个选项，没有选择页</h3></div>
+        <dl>
+          <dt>今天</dt><dd>作业只能通过一次审阅来启动，审阅建立在功能清单的规划之上；提交要么由人在页面上按，要么在 <code>unattended=on</code> 时由主持的智能体凭回执里的提交码代按（<code>execution_server.py:1347</code>）。</dd>
+          <dt>改成</dt><dd>
+            <ul class="plain">
+              <li><code>product=video</code>：这次运行按产物模式进行。可选的 <code>render="命令"</code> 直接给出渲染命令；不给时由主持的智能体从 README、构建脚本和任务配置里找，找到的命令写在运行页上。</li>
+              <li>输入 <code>$nanolize &lt;文件夹&gt; product=video</code> 本身就是授权：在原版上运行这些渲染命令，并在阶段 01 结束后直接启动作业。运行页的阶段 02 显示产物契约（命令、输出文件、尺寸、匹配方式），没有要勾选的东西，也没有提交按钮。想在开始花钱之前停一下的人，可以加 <code>confirm=on</code>。</li>
+              <li>内部仍然走“审阅加提交”这条路，只是由流程自己完成。这样作业的配置、恢复、取消、运行页都沿用现有的，不另起一套。</li>
+              <li>和产物模式不相容的选项直接拒绝并说明原因：<code>scope=</code>、<code>untested=</code>、<code>carry=</code>、<code>performance=on</code>、<code>pair=on</code>。其余照常：<code>agent=</code>、<code>model=</code>、<code>effort=</code>、<code>parallel=</code>、调度器的几个选项、<code>--cn</code>。</li>
+              <li>新写一份短的技能文档专讲产物模式的阶段 01（目标 24 KB 以内，现有的运行技能有 280 KB，不往里加分支）。</li>
+            </ul>
+          </dd>
+          <dt>依据</dt><dd>第 1 节第 1 条：选择页上没有可选的东西，流程却在那里停下等人。</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="item">
+      <span class="n">B</span>
+      <div class="body">
+        <div class="head"><h3>产物契约：清单里的 <code>product</code> 块</h3></div>
+        <dl>
+          <dt>今天</dt><dd>检查只有两种比较方式：退出码，或者标准输出和标准错误的 SHA-256（合计不超过 256 KiB）。没有任何一种检查比较命令产出的文件（<code>verification.py:265</code>）。最接近的先例是性能验收的“命令声明”：同一条命令在原版和候选的全新导出里各自构建、各自运行，再比较（<code>performance_commands.py</code>）。但它比的是带容差的数字，结果只是缺口而不算失败，并且排在行为验收之后。</dd>
+          <dt>改成</dt><dd>清单增加一个顶层字段 <code>product</code>，写法照着命令声明来：
+<pre class="code">"product": {
+  "kind": "video",
+  "match": "exact",
+  "build": [{"argv": ["./run", "build"], "timeout": 900}],
+  "commands": [
+    {"id": "film-small", "tier": "probe",
+     "argv": ["./render-local", "--width", "384"],
+     "outputs": ["out/film-384.mp4"], "cpus": 96, "timeout": 900},
+    {"id": "film-1080p", "tier": "full",
+     "argv": ["./render-local"],
+     "outputs": ["out/film-2160.mp4"], "cpus": 96, "timeout": 1800},
+    {"id": "film-4k", "tier": "full",
+     "argv": ["./render-local", "--width", "3840"],
+     "outputs": ["out/film-3840.mp4"], "cpus": 96, "timeout": 3600}
+  ]
+}</pre>
+            <ul class="plain">
+              <li><b>每条命令</b>有 <code>id</code>、<code>argv</code>、<code>outputs</code>（树内的相对路径，必须由这次运行生成），以及和命令声明相同的 <code>env</code>、<code>cpus</code>、<code>gpus</code>、<code>timeout</code>、<code>limits</code>。块里的 <code>build</code> 是几条命令共用的构建步骤，一个导出里只构建一次。</li>
+              <li><b><code>tier</code></b> 分两档。<code>full</code> 是要交付的那些尺寸，最终必须全部一致。<code>probe</code> 是同一条流水线的小规模形式（低分辨率或者少量帧），用来在精简过程中频繁比较。仓库没有便宜的形式时不写 <code>probe</code>，每一步就都用 <code>full</code>，只是慢。</li>
+              <li><b>运行方式沿用命令声明</b>：两侧都从各自提交的全新导出开始，在度量它的那个节点、那一批里构建和运行；构建步骤可以联网，运行不联网；候选在构建前先被拿走构建产物和编译好的文件。</li>
+              <li><b>和命令声明不同的三处</b>：比较的是输出文件的指纹（C 部分），要求相等而不是在容差之内；不一致算失败，排在修复顺序的第一位；单次运行的时限上限从 3,600 秒放宽到 4 小时。</li>
+              <li><b>可选的参数范围</b>：仓库声明支持一个范围的参数时（那部短片是 320 到 3,840 之间 4 的倍数的宽度），可以写进 <code>space</code>，验证方从里面抽一两个作者没见过的取值，在原版和候选上各渲染一次再比较（G 部分）。抽出的取值在冻结时就在原版上渲染并跟踪，它们读到的文件也算进需要集。</li>
+            </ul>
+          </dd>
+          <dt>限制</dt><dd>渲染命令必须能在一个节点里完成。命令自己再去向调度器要节点的写法不支持：一批检查固定是一个节点，沙箱也有意隐藏调度器。那次运行里“两个节点各 96 核”的渲染要写成单节点的形式，由作业的执行器把它送到节点上。</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="item">
+      <span class="n">C</span>
+      <div class="body">
+        <div class="head"><h3>视频指纹和比较</h3><span class="pill good">原型已实测</span></div>
+        <dl>
+          <dt>改成</dt><dd>新增一个模块，做两件事。
+            <ul class="plain">
+              <li><b>取指纹</b>：用 ffprobe 读出容器和每个流的结构（编码、宽高、像素格式、色彩参数、帧率、时间基、帧数、采样率、声道），用 ffmpeg 的逐帧哈希输出把每个视频流解码成原始帧、每个音频流解码成浮点采样，得到每一帧、每一段音频的 SHA-256 和时间戳。整份指纹再取一个摘要。</li>
+              <li><b>比较</b>：摘要相同即一致。不同的时候给出一份差异报告：结构上哪个字段不同；每个流有多少帧相同，不同的帧号区间，第一处不同在哪一帧；时间戳不同的区间；两份成片都在手上时，再算出不同帧的差异幅度。</li>
+              <li><b>匹配级别</b>默认是 <code>exact</code>：解码后的内容和时间戳完全相同。文件字节是否相同也记下来，只作为事实，不作为要求。</li>
+              <li><b>用哪个 ffmpeg</b>：验证方自己的那一个，原版和候选用同一个，版本记进契约。仓库自带的 ffmpeg 属于被验证的对象，不用它来取指纹。</li>
+              <li>同时提供两条不依赖作业的命令：<code>nanolize product-fingerprint 文件</code> 和 <code>nanolize product-compare 参考 候选</code>。</li>
+            </ul>
+          </dd>
+          <dt>依据</dt><dd>第 2 节实验一、二、三。原型约 90 行，在那部短片的三份成片和合成样例上都跑过。</dd>
+          <dt>留了余地</dt><dd>比较器按产物的种类注册，现在只有 <code>video</code>。图片序列、音频文件以后可以加，不在这次范围里。</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="item">
+      <span class="n">D</span>
+      <div class="body">
+        <div class="head"><h3>冻结：参考成片、可复现性、机器类别</h3></div>
+        <dl>
+          <dt>今天</dt><dd>冻结的顺序是建工作区、捕获基线、设计叶子测试、再捕获基线、处置无法验证的功能、封存（<code>job_tools/freeze.py:67</code>）。那次运行里这一段用了 88.5 分钟，渲染全片 8 次。</dd>
+          <dt>改成</dt><dd>产物模式的冻结只有三步：建工作区、捕获参考成片、封存。
+            <ul class="plain">
+              <li><b>每条命令在原版上渲染两次</b>，放在两个不同路径的导出里。两次的指纹相同，就同时回答了“可不可复现”和“依不依赖所在目录”两个问题，不需要第三次。</li>
+              <li><b>不可复现时不开始重写</b>：两次指纹不同，说明原版自己就渲染不出同一部片子（随机种子、多线程下的累加顺序、不确定的编码器）。阶段 01 的试跑先用小规模命令做这件事，所以在花钱之前就能发现。这时怎么办是您要定的一件事（第 7 节第 2 条）。</li>
+              <li><b>记下机器类别并固定下来</b>：今天记的是节点的 CPU 型号名，加上指令集标志的摘要（<code>/proc/cpuinfo</code> 的 flags）。之后这个作业所有的产物渲染只在同一类节点上进行；被分到另一类节点时不运行、换节点重发，这个机制已经有了（<code>check_executor.py:1969</code>），只是今天不认指令集。</li>
+              <li><b>导出放在哪里</b>：产物命令是单节点的，导出放在节点自己的磁盘上就可以，和命令声明一样。</li>
+              <li><b>封存的内容</b>：产物契约、每条命令的参考指纹、机器类别、ffmpeg 版本。它们进入验证包，别处可以凭验证包重新核对。原版的参考成片在作业期间保留在作业自己的目录里，用来计算差异幅度，作者看不到。</li>
+              <li><b>不做的事</b>：敲除、叶子测试设计、无法验证功能的处置、按检查做的范围试验。这些工具在产物模式的作业里不提供。</li>
+            </ul>
+          </dd>
+          <dt>依据</dt><dd>第 1 节第 2、3、4 条；第 2 节实验四（同一份源码换编译选项或机器，成片不同）。按那次运行估算：三种尺寸各渲染两次，一共 6 次渲染、2 次构建；原来是 8 次完整渲染、4 次半途失败、12 次构建。两个导出各占一个节点并行时，大约半小时。</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="item">
+      <span class="n">E</span>
+      <div class="body">
+        <div class="head"><h3>范围和单元：从一次跟踪得到，不靠人划分</h3><span class="pill good">跟踪已实测</span></div>
+        <dl>
+          <dt>今天</dt><dd>范围是功能清单加上使用者的选择。清单由主持的智能体读代码写出来，每个源文件都要归到一个功能上，否则提交被拒绝（<code>rewrite.py:398</code>）。</dd>
+          <dt>改成</dt><dd>阶段 01 在原版上跑小规模命令的那两次里，有一次带着跟踪（strace，只记启动进程和打开文件，带内核过滤）。从跟踪里得到三样东西：
+            <ul class="plain">
+              <li><b>需要集</b>：构建和渲染期间读过的、属于仓库的文件。没读过的文件不在新版本里，报告里按目录列出。全尺寸的命令和小规模的命令读的文件可能不同，所以冻结时全尺寸的那次渲染也带跟踪，需要集取并集。</li>
+              <li><b>单元</b>：跟踪里每一次编译读了哪些源文件、产出了哪个程序，渲染时又启动了哪些程序。一个程序自己独占的源文件是一个单元；几个程序共用的文件单独成一个单元，别的单元依赖它。解释型的工程没有编译这一步，就按顶层目录分。单元超过 72,000 个 token 时照现有规则按文件切开。</li>
+              <li><b>每个单元的重放命令</b>：跟踪记下了渲染时每个程序是用什么参数启动的。把属于某个单元的那几条命令交给它的作者，作者就能在自己的工作区里只跑这一个程序、只渲染几帧，改动前后逐字节对比。</li>
+            </ul>
+            由此自动生成清单：一个必选的根功能代表产物，下面每个单元一个内部功能，文件归属来自跟踪。这份清单只给流程内部用，不给人看，也不需要人写描述。
+          </dd>
+          <dt>大小怎么量</dt><dd>产物模式下，需要集里的文本文件都按源码计数，不看后缀；需要集里的非文本文件（字体、贴图、采样）自动原样保留，不计入大小，也不许改。这样 <code>.hx</code> 这类头文件不需要改名，渲染要读的字体也不会在候选里悄悄消失。</dd>
+          <dt>跟踪用不了时</dt><dd>机器上没有 strace，或者沙箱里不允许跟踪，就退回到：需要集是全部跟踪到版本库里的文件，单元按目录分，运行页上写明。这时不会自动去掉无关文件，其余照常。</dd>
+          <dt>依据</dt><dd>第 2 节实验五。跟踪在登录机上实测可行，在计算节点和沙箱里还要再确认（第 8 节）。</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="item">
+      <span class="n">F</span>
+      <div class="body">
+        <div class="head"><h3>重写：从原版出发，逐步精简，不改数值</h3></div>
+        <dl>
+          <dt>今天</dt><dd>候选版本只由作者生成的文件组成，原版的源文件全部删掉；作者从空白工作区开始，被要求写自己的实现，不许照抄函数体，不许运行借给它的原版文件；写了一部分的候选不是能运行的树（<code>rewrite.py:2187</code>，<code>prompts.json</code> 的 <code>own_implementation</code>）。</dd>
+          <dt>改成</dt><dd>
+            <ul class="plain">
+              <li><b>第 0 个候选就是原版</b>：作业把需要集里的原版文件原样放进工作区，存为第一个候选，并用小规模命令验证它的成片和参考一致。这一步同时验证了“去掉没读过的文件”是安全的。把原版文件当作草稿铺进一棵树，现有代码里已经有这个函数（<code>leaf_test_design.py:7629</code>）。</li>
+              <li><b>作者在原代码上减</b>：每个作者会话拿到一个单元，工作区里是当前候选的全部文件。它的任务是在不改变输出的前提下让这个单元变小：删掉产物用不到的分支、参数和后端，合并重复的代码，化简结构。它只许改自己单元的文件；别的单元的文件它能读、能编译，不能动。</li>
+              <li><b>保真规则写进作者的提示</b>：保持浮点表达式的求值顺序和所用的数学函数；保持随机数的种子和取数顺序；保持整数的宽度和溢出行为；保持累加和遍历的顺序；保持线程的划分方式；不改编译选项。数学上等价的改写在这里不算等价，实验四有实例。</li>
+              <li><b>作者能编译、能运行</b>：产物的构建方式、环境变量和工具链的位置告诉作者（在这种模式下它们不是需要保密的测试）；工具链目录以只读方式让作者会话看得到。作者拿到自己单元的重放命令，改之前先跑一遍留下输出，改之后再跑一遍逐字节对比。</li>
+              <li><b>告诉作者哪里有重复</b>：作业在需要集上算出逐字节相同的文件组，交给后写的那个单元的作者。那部短片里这一项占源码的 8.1%。</li>
+              <li><b>与原版的重合度不再衡量</b>：产物模式下这项度量关掉，交付报告里把“和原版相同的行占多少”作为中性的事实列出。</li>
+              <li><b>不能在这台机器上运行的代码</b>（别的平台的后端）不在需要集里，自然不在新版本里，也就不会被重写。</li>
+            </ul>
+          </dd>
+          <dt>依据</dt><dd>第 1 节第 5、6、7、10 条；第 2 节实验四。</dd>
+          <dt>要说清楚的一点</dt><dd>这样做的压缩比多半到不了 50%。能删的是产物用不到的代码和重复的代码；保真规则限制了能化简到什么程度。目标仍然是建议值，不是门槛。好处是每一步都有保证：任何时候停下来，手里都是一个成片一致的版本。</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="item">
+      <span class="n">G</span>
+      <div class="body">
+        <div class="head"><h3>验证、定位和修复</h3></div>
+        <dl>
+          <dt>今天</dt><dd>第一次比较在全部范围写完之后。一个映射到全部功能的检查失败时，修复方只知道“某个检查退化了”，只能发起一次面向整个选择的修复；同一个失败连续三轮没有进展就停，默认最多 6 次修复，之后带着失败交付（<code>advice.py:1585</code>，<code>execution.py:472</code>，<code>repair_policy.py:76</code>）。</dd>
+          <dt>改成</dt><dd>
+            <div class="ladder">
+              <div class="rung"><div><b>作者自查</b><span class="when">每个会话内</span></div><div>用重放命令比较自己单元的输出，改动前后逐字节相同。这一步是建议性的，作业不依赖它。</div></div>
+              <div class="rung"><div><b>小规模比较</b><span class="when">每一层之后</span></div><div>同一层的几个单元并行写完、合并成一个候选之后，作业渲染 <code>probe</code> 档的命令并比较指纹。一致就把它记为新的“最后一个好的候选”。</div></div>
+              <div class="rung"><div><b>定位</b><span class="when">小规模比较不一致时</span></div><div>这一层里每个单元的改动本来就各自存成了一个候选。作业为每个单元拼一棵树：最后一个好的候选加上这一个单元的改动，各渲染一次小规模成片，可以并行。成片变了的那个单元就是原因。编译不过的也在这里分清是谁。</div></div>
+              <div class="rung"><div><b>修复或退回</b><span class="when">找到单元之后</span></div><div>差异报告交给那个单元的作者：从哪一帧开始不同、多少帧不同、幅度多大；编译失败时是编译器指出的它自己文件里的位置。最多修两次。修不好就退回：这个单元保持最后一个好的候选里的样子，记为“没有减下来”，其余单元的成果保留。</div></div>
+              <div class="rung"><div><b>全尺寸比较</b><span class="when">交付之前</span></div><div>最后一个好的候选在每一条 <code>full</code> 档命令上渲染并比较。只在某个尺寸上不一致时，按同样的办法用那条命令定位。</div></div>
+              <div class="rung"><div><b>隐藏取值</b><span class="when">声明了参数范围时</span></div><div>验证方从范围里抽出的、作者没见过的取值，在原版和候选上各渲染一次并比较。</div></div>
+            </div>
+          </dd>
+          <dt>要补的工具</dt><dd>“最后一个好的候选加上一个单元的改动”今天拼不出来：合并只会复制文件，不会带上删除（<code>authoring.py:1743</code>）。给合并加上“按某个候选相对于另一个候选的全部改动（包括删除）来合并”。</dd>
+          <dt>为什么不靠成片来定位</dt><dd>第 2 节实验三：一处局部的差异在成片里会扩散到整个画面组，差异最大的帧不是出问题的帧。“从哪一帧开始不同”可以告诉作者，但判断是哪个单元的责任要靠逐个单元的比较。</dd>
+          <dt>结果</dt><dd>作业不会带着不一致的成片交付。最坏的情况是所有单元都退回，交付的是去掉了无关文件的原版。</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="item">
+      <span class="n">H</span>
+      <div class="body">
+        <div class="head"><h3>防作弊：成片必须是算出来的</h3></div>
+        <dl>
+          <dt>今天</dt><dd>作者新增的非文本文件只会让大小“无法测量”，是一个缺口，不拒绝保存；新增的文本文件不论多大都接受，只计入 token。编译产物的拒绝规则只在作业声明了构建外壳或带构建的命令声明时才生效。没有任何规则看媒体或数据的内容（<code>rewrite.py:103</code>，<code>code_size.py:63</code>）。</dd>
+          <dt>改成</dt><dd>
+            <ul class="plain">
+              <li><b>不许带进成品或半成品</b>：候选里出现原版同一路径上没有的非文本文件（视频、图片、音频、编译好的程序、任何二进制数据），保存时直接拒绝。产物模式下编译产物的规则总是生效。</li>
+              <li><b>不许把数据写成文本带进来</b>：新增或改动的文本文件里，字面量数据（数字表、十六进制、base64）占绝大部分并且超过一个大小时拒绝。现有代码对 Python 文件有“是不是纯数据表”的度量，推广到其他语言。原版自己就有的数据表不受影响。</li>
+              <li><b>不许读到参考</b>：候选的渲染在沙箱里、在全新的导出里进行，没有网络，看不到作业的状态目录、原版的检出和参考成片。这些今天已经如此。输出路径上如果已经有文件，运行前先拿走。</li>
+              <li><b>不留现成的通道</b>：今天，原版里测试目录下的文件和检查的输入文件会原样留在每一个候选里。产物模式的候选只包含需要集，原版提交过的成片、参考帧这类文件不会跟着进去。</li>
+              <li><b>预先算好的中间结果</b>（比如烘焙好的光照数据）属于第一条：原版没有提交它，候选也不能提交它，必须在构建时算出来。</li>
+              <li><b>隐藏取值</b>（G 部分）是最后一道：只对声明过的尺寸能输出正确结果的版本，在没见过的取值上会露出来。</li>
+            </ul>
+          </dd>
+          <dt>依据</dt><dd>那次运行的目标里就有这句话：禁止引用原项目、成片、预渲染帧、预计算光照或预制音频。今天它只是写给作者的一句话，没有任何东西执行。</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="item">
+      <span class="n">I</span>
+      <div class="body">
+        <div class="head"><h3>验收、交付和报告</h3></div>
+        <dl>
+          <dt>今天</dt><dd>验收读四种证据：行为比较、交付检查、安装、性能。没有配置安装检查时交付至多是“带缺口完成”，而安装检查的每一步必须以 Python 或 Node 的解释器开头，C++ 工程写不出来（<code>job_tools/acceptance.py:1078</code>）。冻结还要求至少有一个比较输出的检查，否则没有可用的行为契约（<code>execution.py:5345</code>）。</dd>
+          <dt>改成</dt><dd>
+            <ul class="plain">
+              <li><b>新增一种证据 <code>product</code></b>：每条命令一行，状态是一致、不一致、没有比较。任何一条 <code>full</code> 档命令不一致是失败；没有比较是缺口。</li>
+              <li><b>产物契约本身就是行为契约</b>：产物模式的作业不要求清单里有检查，也不要求“比较输出的检查”。</li>
+              <li><b>从全新导出里构建并渲染成功，就是安装的证据</b>：产物模式不再因为没有安装检查而降级。</li>
+              <li><b>交付的状态</b>：全部 <code>full</code> 档命令一致是 <code>succeeded</code>，大小没到目标只是如实写出。交付的永远是最后一个通过全尺寸比较的候选。</li>
+              <li><b>报告</b>开头是一张表：每条命令的尺寸、帧数、音频段数、是否一致、文件字节是否也相同、用时。然后是代码量（原版、需要集、交付），按单元列出减了多少、哪些单元被退回以及原因。最后是“没有保证的东西”：声明的命令之外的一切行为；别的机器类别上的结果；没读过因而被去掉的文件清单。</li>
+            </ul>
+          </dd>
+          <dt>依据</dt><dd>项目自己的原则是不从测试结果声称语义等价。产物模式的说法相应地是“这几条命令的成片一致”，报告把边界写明。</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="item">
+      <span class="n">J</span>
+      <div class="body">
+        <div class="head"><h3>运行页和文档</h3></div>
+        <dl>
+          <dt>改成</dt><dd>
+            <ul class="plain">
+              <li>运行页仍然是六个阶段，编号不变。产物模式下各阶段显示自己的名字和说明（找到产物、产物契约、冻结成片、逐步精简、核对成片、交付）；阶段 02 的位置显示产物契约的卡片；阶段 04、05 显示“最后一个好的候选”、每个单元的状态（已减、修复中、已退回）和每次比较的结果。</li>
+              <li>新的作业阶段名（捕获参考成片、比较成片、定位）登记到阶段表里。</li>
+              <li>文档：两份手册各加一节；新的技能文档；主持方要写的东西的参考页加上 <code>product</code> 块；其他语言那一页说明产物模式不需要构建外壳。</li>
+            </ul>
+          </dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="code">
+  <h2>4. 代码改动清单</h2>
+  <p>位置都是公开仓库 <code>main</code> 的 <code>406c2eb1</code> 上的，路径省略了 <code>src/nanolize/</code>。行数是粗估。原则是：产物模式的东西尽量放在新文件里；现有文件里只加“这是不是产物模式的作业”的分支，不带这个选项的作业走原来的路，配置的摘要也不变。</p>
+
+  <div class="panel">
+    <h3>新增的文件</h3>
+    <div class="scroll"><table class="fixed files">
+      <thead><tr><th>文件</th><th>规模</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td class="id"><code>product_contract.py</code></td><td>约 450 行</td><td><code>product</code> 块的格式和校验；产物种类的登记表（现在只有 <code>video</code>）；占位符；和不相容选项的互斥规则</td></tr>
+        <tr><td class="id"><code>product_video.py</code></td><td>约 500 行</td><td>取指纹、比较、差异报告、差异幅度；找到并记录验证方的 ffmpeg</td></tr>
+        <tr><td class="id"><code>product_runs.py</code></td><td>约 700 行</td><td>在一侧的全新导出里构建并运行一条产物命令、收集输出、取指纹。导出、构建步骤、拿走构建产物、进程和内存上限这几块从 <code>performance_commands.py</code> 里提出来共用</td></tr>
+        <tr><td class="id"><code>product_trace.py</code></td><td>约 600 行</td><td>带跟踪地运行；解析出需要集、每个程序由哪些源文件构建、渲染时启动了哪些程序和参数；跟踪不可用时的退路</td></tr>
+        <tr><td class="id"><code>product_manifest.py</code></td><td>约 350 行</td><td>由跟踪结果生成清单：一个必选的根，每个单元一个内部功能；共用文件单独成单元；逐字节相同的文件组</td></tr>
+        <tr><td class="id"><code>job_tools/product.py</code></td><td>约 900 行</td><td>作业工具：捕获参考成片（冻结）、比较成片、定位到单元（验证）；铺出第 0 个候选；退回一个单元</td></tr>
+        <tr><td class="id"><code>strategies/product.py</code></td><td>约 600 行</td><td>产物模式的主线：第 0 个候选、按层写、每层之后比较、定位、修复或退回、全尺寸比较、交付</td></tr>
+        <tr><td class="id"><code>skills/nanolize-product/SKILL.md</code></td><td>约 600 行</td><td>产物模式的阶段 01：找渲染命令、写 <code>product</code> 块、试跑、启动；观察阶段 03 到 06 时看什么</td></tr>
+        <tr><td class="id"><code>docs/product-mode.md</code></td><td>约 400 行</td><td>给使用者的说明：它保证什么、不保证什么，契约怎么写，报告怎么读</td></tr>
+        <tr><td class="id"><code>tests/</code> 下约 12 个文件，加一个样例工程</td><td>约 5,500 行</td><td>见第 5 节每一步的“不用模型的验证”。样例工程就是第 2 节实验五用的那个：两个 C 场景程序、一个配乐脚本、两个无关文件</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="panel">
+    <h3>要改的现有文件</h3>
+    <div class="scroll"><table class="fixed files">
+      <thead><tr><th>文件和位置</th><th>属于</th><th>改什么</th></tr></thead>
+      <tbody>
+        <tr><td class="id"><code>capabilities.py:485-505</code></td><td>B</td><td>清单允许 <code>product</code> 字段并做规范化。它在清单里，所以自然进入清单的摘要、规划、契约和验证包</td></tr>
+        <tr><td class="id"><code>capabilities.py:75-92</code>，<code>code_size.py:126-159</code></td><td>E</td><td>产物清单的源码清点：需要集里的文本文件按源码计，不看后缀；需要集里的非文本文件自动原样保留</td></tr>
+        <tr><td class="id"><code>performance_commands.py:1766-2011</code></td><td>B</td><td>把“两侧各自导出、构建、运行”的公共部分提出去，自己改为调用它。行为不变，现有 21 个性能测试文件照旧通过</td></tr>
+        <tr><td class="id"><code>check_worker.py:38-81</code>，<code>check_executor.py:530, 726-741, 3248-3256</code></td><td>B、D</td><td>节点上新增一个批处理函数跑产物命令；按命令的 <code>cpus</code> 和时限向调度器要资源；节点身份加上指令集标志的摘要</td></tr>
+        <tr><td class="id"><code>check_trial.py</code></td><td>A、E</td><td>产物模式的试跑：小规模命令在原版上跑两次，其中一次带跟踪，回答是否可复现、需要集、单元、一次比较要多久</td></tr>
+        <tr><td class="id"><code>execution_readiness.py:320-370</code></td><td>I</td><td>产物契约算作行为契约：不再要求每个叶子有检查、至少一个比较输出的检查</td></tr>
+        <tr><td class="id"><code>execution.py:2243-2545</code></td><td>A</td><td>作业配置里的 <code>product</code> 键，只在打开时存在；拒绝不相容的选项；产物模式只支持控制器策略</td></tr>
+        <tr><td class="id"><code>execution.py:5198-5326, 5345-5412</code></td><td>D、G、I</td><td>基线可用性的判断认产物参考；修复顺序里产物不一致排第一</td></tr>
+        <tr><td class="id"><code>execution_server.py:988-1061, 1258-1278, 1691</code></td><td>A、J</td><td>审阅接受产物清单；回执和页面数据里带产物契约；<code>confirm</code></td></tr>
+        <tr><td class="id"><code>mcp_server.py</code>，<code>operations.py:32-143</code></td><td>A</td><td>新增一个工具（准备产物：试跑、跟踪、生成清单）；操作表加一行，契约版本号加一</td></tr>
+        <tr><td class="id"><code>cli.py</code>，<code>cli_workflow.py</code></td><td>C</td><td><code>product-fingerprint</code>、<code>product-compare</code>、<code>product-prepare</code> 三条命令</td></tr>
+        <tr><td class="id"><code>job_tools/__init__.py:88-125</code>，<code>job_tools/freeze.py:67, 3642</code></td><td>D</td><td>登记新工具；产物作业的冻结顺序；封存时带上产物契约和参考指纹；敲除、测试设计、处置无法验证功能这几个工具对产物作业不提供</td></tr>
+        <tr><td class="id"><code>job_tools/authoring.py:562-569, 1659-1782</code></td><td>G、H</td><td>合并支持“带上删除”；产物作业里编译产物的拒绝规则总是生效</td></tr>
+        <tr><td class="id"><code>rewrite.py:103-133, 388-468, 1191-1246, 2187-2489</code></td><td>F、H</td><td>契约里加产物一节（命令、环境、重放命令）；作者提示按产物模式组装；保存时的两条新拒绝规则（新增非文本文件、文本形式的内嵌数据）；作者只改自己单元的文件</td></tr>
+        <tr><td class="id"><code>prompts/prompts.json</code>，<code>rewrite_policy.py</code></td><td>F、G</td><td>新的条目：产物模式的作者规则（在原代码上减、保真规则、可以构建和运行）、差异报告各字段的说明、控制器指南里的一段、主持方的说明；新的原因码登记在目录里</td></tr>
+        <tr><td class="id"><code>original_overlap.py:86-87</code></td><td>F</td><td>产物作业关闭重合度的告知和度量</td></tr>
+        <tr><td class="id"><code>repair_policy.py:1337-1610</code>，<code>rewrite.py:1418-1559</code></td><td>G</td><td>失败分类认产物不一致；给作者的反馈里带差异报告（帧号区间、幅度、构建错误的位置），不带参考成片的任何内容</td></tr>
+        <tr><td class="id"><code>job_tools/acceptance.py:137-150, 1005-1171, 1227-1259</code>，<code>job_tools/deliver.py:215-250, 1317-1373</code></td><td>I</td><td>证据种类加 <code>product</code>；两个新的缺口码（不一致算失败，未比较算缺口）；产物作业不因没有安装检查而降级；结果里的字段和句子</td></tr>
+        <tr><td class="id"><code>verification_bundle.py:555-695</code></td><td>D、I</td><td>验证包带上产物契约和参考指纹的摘要；别处核对时重新渲染并比较</td></tr>
+        <tr><td class="id"><code>strategies/advice.py:1551-1608</code>，<code>strategies/controller.py</code></td><td>F、G</td><td>产物作业交给新的主线；控制器能调用的工具列表</td></tr>
+        <tr><td class="id"><code>run_dashboard.py:63-86, 2920-2942</code>，<code>run_flow.py:91-171</code>，页面脚本，<code>public_view.py</code>，<code>report_site.py</code></td><td>J、I</td><td>新的作业阶段名归到六个阶段里；产物模式下各阶段的名字和说明；契约卡片；单元状态；报告里的成片一致表。公开视图是白名单，新字段要逐个加</td></tr>
+        <tr><td class="id"><code>skills/nanolize/SKILL.md</code>，<code>assets/workflow.json</code>，两份手册，<code>docs/other-languages.md</code>，<code>docs/job-tools.md</code>，<code>docs/run-page.md</code></td><td>A、J</td><td>入口的用法行和选项说明，转到新技能；流程表；手册和参考页</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="panel">
+    <h3>会被这次改动碰到的、钉住文本或清单的测试</h3>
+    <p>这些测试今天都通过，改动之后必须跟着更新，否则会失败。列在这里是为了不漏。</p>
+    <ul class="plain">
+      <li><b>工具清单和操作契约</b>：<code>tests/test_mcp.py</code> 钉着 51 个工具名的确切集合；<code>tests/test_operation_contracts.py</code> 钉着操作数。新增一个工具，两处都要改，契约的摘要也随之改变（正在进行的审阅和旧作业的恢复会因此要求重启，这是现有的规则）。</li>
+      <li><b>入口技能的文字</b>：<code>tests/test_plugin_run.py</code> 检查用法行里有哪些选项、“未知选项要停下并列出支持的选项”这句话、技能里提到的每个工具都在操作表里。</li>
+      <li><b>提示词</b>：<code>tests/prompt_texts.json</code> 和 <code>tests/prompt_views.json</code> 钉着每个角色读到的文字的摘要；代码里新增的、智能体能读到的超过 40 个字符的文字要在 <code>prompt_text_readers.py</code> 里登记读者；新的原因码要在目录里有一行（<code>tests/test_reason_codes.py</code>）。改完之后按仓库的规定运行同步脚本并检查 <code>docs/prompts.md</code> 的差异。</li>
+      <li><b>阶段和流程</b>：<code>tests/test_run_dashboard.py</code> 要求阶段正好是六个、每个发出的作业阶段名都有归属；<code>tests/test_run_flow.py</code> 和页面脚本的测试把阶段说明、工具标题和页面脚本对齐；<code>tests/test_workflow_definition.py</code> 检查流程表。</li>
+      <li><b>分发</b>：<code>tests/test_distribution.py</code> 的随包文件清单要加上新的技能和资源。</li>
+      <li>有 29 个测试文件读技能文档，约 48 个读手册或文档。改完措辞之后，在 <code>tests/</code> 里搜一遍旧的词。</li>
+    </ul>
+    <p class="sub">合计的粗估：源码约七千行，测试约五千五百行，技能和文档约一千五百行。</p>
+  </div>
+</section>
+
+<section id="steps">
+  <h2>5. 分步、验收和工作量</h2>
+  <p>分四步，按依赖关系排：后一步用前一步做出来的东西。前三步合起来才是一个能用的产物模式；第四步是补强，可以看了前三步的真实结果再定。每一步在并入之前各自评审，各自有不用模型就能跑的测试。</p>
+
+  <div class="steps wide">
+    <div class="step"><span class="when">第一步 · B + C + D</span><b>能比</b><span>产物契约、视频指纹和比较、两侧各自构建和渲染、冻结参考成片、机器类别、验收里的产物证据、验证包、三条命令行。做完之后，任何一个候选版本都能被判定“成片是否一致”，并说出从哪一帧开始不同。</span><span class="tags"><span class="pill good">指纹原型已实测</span></span></div>
+    <div class="step"><span class="when">第二步 · A + E + J</span><b>不用选</b><span>入口选项和新技能、带跟踪的试跑、需要集和单元、自动生成清单、不需要人的阶段 02、运行页。做完之后，一条命令就能把一个仓库带到“参考成片已冻结、范围已确定”。</span><span class="tags"><span class="pill good">跟踪已实测</span> <span class="pill warn">沙箱里待确认</span></span></div>
+    <div class="step"><span class="when">第三步 · F + G + H + I</span><b>能减</b><span>第 0 个候选、在原代码上精简的作者规则、作者能构建和运行、每层之后比较、定位到单元、修复或退回、防作弊的拒绝规则、交付和报告。做完之后是完整的产物模式。</span><span class="tags"><span class="pill warn">能减多少要看真实运行</span></span></div>
+    <div class="step"><span class="when">第四步 · 补强</span><b>更稳、更省</b><span>参数范围的隐藏取值；把逐字节相同的文件先机械地合并；用覆盖率告诉作者哪些函数在渲染时从未执行；原版不可复现时的容差模式。每一项都独立，可以单独取舍。</span><span class="tags"><span class="pill plain">看前三步的结果再定</span></span></div>
+  </div>
+
+  <div class="panel">
+    <h3>每一步怎样算做完</h3>
+    <div class="scroll"><table class="fixed c4">
+      <thead><tr><th>步</th><th>不用模型的验证</th><th>真实运行的验收</th><th>规模的粗估</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="id">第一步</td>
+          <td><ul class="plain">
+            <li>样例工程渲染两次，指纹相同；换封装后指纹仍相同</li>
+            <li>改一个场景的一行算式，比较器判为不一致，报出的起始帧正确</li>
+            <li>给样例加一个每次输出都不同的环节，冻结判为不可复现并停下</li>
+            <li>契约里的格式错误逐条被拒绝；输出文件不是这次运行生成的被拒绝</li>
+            <li>节点的指令集摘要不同时不比较，换节点</li>
+            <li>现有的性能测试全部照旧通过</li>
+          </ul></td>
+          <td>在那部短片上冻结三种尺寸的参考成片，视频的逐帧指纹应当和那次运行里另一个智能体自己记录的参考哈希一致（原型已经核对过 1080p 的 2,946 帧）。用时和渲染次数记下来，和原来的 88.5 分钟对照</td>
+          <td>源码约 2,800 行，测试约 2,200 行</td>
+        </tr>
+        <tr>
+          <td class="id">第二步</td>
+          <td><ul class="plain">
+            <li>样例工程：需要集正好是读过的 5 个文件，3 个无关文件被去掉；按程序分出单元，共用的头文件单独成一个单元；每个单元有自己的重放命令</li>
+            <li>跟踪不可用时退回到全部文件、按目录分，并且说明</li>
+            <li>带 <code>product=video</code> 时不相容的选项被拒绝；不带时一切照旧</li>
+            <li>运行页在产物模式下显示契约卡片；阶段仍是六个</li>
+          </ul></td>
+          <td>那部短片：一条命令走到冻结完成，中间不需要人。需要集应当不包含那次运行里人工找出的 27 个文件；单元应当大致对应各个场景程序。主持的智能体不需要为适配工具改动原版</td>
+          <td>源码约 1,900 行，测试约 1,400 行，技能和文档约 900 行</td>
+        </tr>
+        <tr>
+          <td class="id">第三步</td>
+          <td><ul class="plain">
+            <li>用脚本冒充作者，不用模型：一个只删无用代码的改动被接受；一个改变输出的改动被定位到它的单元并退回，其他单元的改动保留</li>
+            <li>一层里两个单元同时出错，都被找出来</li>
+            <li>带进一张图片、一个编译好的程序、一个写成十六进制的大数组，三种都在保存时被拒绝</li>
+            <li>全尺寸比较只在一个尺寸上不一致时能定位</li>
+            <li>交付结果和报告的字段齐全；公开视图不泄露参考指纹以外的东西</li>
+          </ul></td>
+          <td><ul class="plain">
+            <li><b>那部短片</b>，从头到尾。要看到：三种尺寸的成片全部一致；每个单元的结果；最终的代码量；全程没有一次“写完才发现编译不过”</li>
+            <li><b>一个 Python 的代码生成视频的小仓库</b>和<b>一个 Node 的</b>，具体选哪两个在开工时定（第 7 节第 7 条）</li>
+            <li><b>回归</b>：不带这个选项，在之前用过的四个小仓库上各跑一次，结果应当和 <code>main</code> 上一样</li>
+          </ul></td>
+          <td>源码约 2,300 行，测试约 1,900 行，文档约 600 行</td>
+        </tr>
+        <tr>
+          <td class="id">第四步</td>
+          <td>每一项各自的单元测试；隐藏取值用样例工程的宽度参数来测</td>
+          <td>那部短片再跑一次，对比第三步的代码量和用时</td>
+          <td>每一项几百行，合计约 1,500 到 2,500 行</td>
+        </tr>
+      </tbody>
+    </table></div>
+    <p class="sub">真实运行的花费我给不出可靠的数字。那次标准运行的作业记录里没有费用，只有 token 数：第一轮重写用了约 7,940 万（其中 96% 是缓存命中）。产物模式每个作者会话读的东西差不多，但多了反复的构建和渲染，那部分花的是节点时间，不是模型费用。</p>
+  </div>
+</section>
+
+<section id="branch">
+  <h2>6. 分支和拉取请求放在哪里</h2>
+  <p>您的要求是两条：以公开仓库最新的代码为基础；分支和拉取请求不放在公开仓库，放在之前的私有仓库。这两个仓库的关系我核对过，结果决定了分支怎么开。</p>
+
+  <div class="panel">
+    <h3>两个仓库现在的关系（2026-12-14 核对）</h3>
+    <div class="scroll"><table class="fixed c3b">
+      <thead><tr><th></th><th>公开仓库 <code>main</code></th><th>之前的私有仓库 <code>main</code></th></tr></thead>
+      <tbody>
+        <tr><td class="id">最新提交</td><td><code>406c2eb1</code>，2026-12-14</td><td><code>c918bf97</code>，2026-12-06（版本 1.0）</td></tr>
+        <tr><td class="id">提交历史</td><td>68 个提交，从 2026-12-05 的首次上传开始</td><td>4,401 个提交</td></tr>
+        <tr><td class="id">两边的历史</td><td colspan="2">没有共同的祖先提交。公开仓库是从私有仓库的文件重新上传的，之后各走各的</td></tr>
+        <tr><td class="id">文件内容</td><td colspan="2">公开仓库比私有仓库多出发布之后的修改：54 个文件不同，新增 1,248 行、删去 249 行（源码 29 个文件，测试 16 个，文档和技能 9 个）。私有仓库没有任何公开仓库里没有的文件</td></tr>
+        <tr><td class="id">持续集成</td><td colspan="2">两边是同一份配置：任何拉取请求都会触发，不限目标分支</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="panel">
+    <h3>建议的做法</h3>
+    <ol class="plain">
+      <li><b>在私有仓库里放一个公开 <code>main</code> 的镜像分支</b>，内容和提交号与公开仓库的 <code>406c2eb1</code> 完全相同，例如叫 <code>upstream-main</code>。私有仓库自己的 <code>main</code> 不动。</li>
+      <li><b>功能分支从这个提交开出</b>，例如 <code>claude/video-product-mode</code>，所有修改都在它上面。</li>
+      <li><b>拉取请求开在私有仓库里</b>，目标分支是镜像分支，来源是功能分支。这样拉取请求里看到的差异只有这次的修改，持续集成照常跑。</li>
+      <li><b>公开仓库不动</b>：不推分支，不开拉取请求，不开议题。</li>
+    </ol>
+    <p class="sub">这样做的好处是以后想把这次修改送到公开仓库时很省事：功能分支的起点就是公开仓库的提交，原样就能接上去。到时候公开 <code>main</code> 如果又前进了，只需要把镜像分支更新一次，再把功能分支接到新的起点上。</p>
+    <p class="sub">另一种做法是把拉取请求的目标定为私有仓库自己的 <code>main</code>。那样拉取请求里除了这次的修改，还会带上公开仓库发布之后的那 54 个文件的差异，而且因为两边历史没有共同祖先，得先做一次“同步”提交。评审时两件事混在一起，我不建议；如果您更想让私有 <code>main</code> 跟上公开仓库，可以把“同步”单独做成第一个拉取请求（第 7 节第 6 条）。</p>
+  </div>
+</section>
+
+<section id="decide">
+  <h2>7. 需要您决定的事</h2>
+  <p>下面九件事会改变方案的做法。每一条我都给了建议和理由；您可以逐条回复，也可以说“按建议来”。<b>在您确认并明确说开始之前，我不改任何代码，不开分支，不开拉取请求。</b></p>
+
+  <div class="panel">
+    <div class="scroll"><table class="fixed c4n">
+      <thead><tr><th>#</th><th>事项</th><th>我的建议</th><th>别的选法和代价</th></tr></thead>
+      <tbody>
+        <tr><td class="id">1</td><td><b>“一致”的标准</b></td><td>解码后的每一帧、每一段音频、每一个时间戳完全相同。文件字节是否相同只记录，不要求</td><td>要求文件逐字节相同：更严，但容器里的元数据不属于内容，换一个 ffmpeg 小版本就可能不同。<br>允许看不出来的差别（比如每帧的峰值信噪比高于某个值）：作者能做的化简多得多，代码能减得更小；代价是“一致”变成了“看起来一样”，而且阈值要您来定</td></tr>
+        <tr><td class="id">2</td><td><b>原版自己渲染两次就不一样时怎么办</b></td><td>这一版先停下并报告：说明哪条命令、从哪一帧开始、差多少，不开始重写</td><td>自动改用容差：以原版两次渲染之间的差别为噪声底，候选不超过它就算通过。这是第四步里的一项，做了之后这类仓库也能跑，但结论是“差别不超过原版自身的抖动”</td></tr>
+        <tr><td class="id">3</td><td><b>不需要选择，是否也不需要按提交</b></td><td>不需要。输入命令就是授权，阶段 01 结束后作业直接开始；想先看一眼契约再放行的，加 <code>confirm=on</code></td><td>保留一次确认作为默认：多一次等人，换来的是开始花费之前有人看过找到的渲染命令对不对</td></tr>
+        <tr><td class="id">4</td><td><b>成片之外的行为一概不保证</b></td><td>确认这一点：帮助信息、参数写错时的报错、没声明的尺寸、别的平台，新版本都可能没有。报告里写明</td><td>允许在产物契约旁边再列几条普通检查（比如“宽度不合法时要报错”）。可以以后加，这一版不做</td></tr>
+        <tr><td class="id">5</td><td><b>做到哪一步</b></td><td>前三步这次都做，合成一个完整的产物模式；第四步看了真实运行的结果再定</td><td>只做第一、二步：得到“自动找产物、冻结、判定”，重写仍用现有流程。从那次运行看，现有的重写方式和逐位一致合不来，我不建议停在这里</td></tr>
+        <tr><td class="id">6</td><td><b>拉取请求的目标分支</b></td><td>在私有仓库里放一个公开 <code>main</code> 的镜像分支，拉取请求以它为目标（第 6 节）</td><td>以私有仓库自己的 <code>main</code> 为目标：要先把公开仓库发布之后的 54 个文件的差异同步过去，可以单独做成第一个拉取请求</td></tr>
+        <tr><td class="id">7</td><td><b>验收用哪些仓库</b></td><td>那部 C++ 短片，加一个 Python 的和一个 Node 的代码生成视频的小仓库；再加四个小仓库的回归。Python 和 Node 的那两个您如果有想用的仓库请告诉我，没有的话我在开工时找两个小的并先告诉您</td><td>只用那部短片：省事，但只证明了 C++ 多进程管线这一种形态</td></tr>
+        <tr><td class="id">8</td><td><b>渲染命令只支持单个节点</b></td><td>这一版接受这个限制。那部短片在一个 96 核的节点上渲染 4K 估计约 15 分钟，可以接受</td><td>支持一条命令用多个节点：要改执行器“一批一个节点”的基本假设，工作量大，建议另做</td></tr>
+        <tr><td class="id">9</td><td><b>名字</b></td><td>选项叫 <code>product=video</code>，这种运行方式叫“产物模式”</td><td>叫 <code>video=on</code> 更直白，但以后加图片、音频时不好扩展</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section id="limits">
+  <h2>8. 没有验证的地方，和数字的出处</h2>
+
+  <div class="panel">
+    <h3>这份方案里还没有验证的</h3>
+    <ul class="plain">
+      <li><b>没有用模型试过“在原代码上精简”能减多少。</b>方案保证的是成片一致和每一步可退回，不保证压缩比。那部短片上不靠模型能确定的只有两项：没读过的文件约 1.15%，逐字节重复的文件约 8.1%。</li>
+      <li><b>跟踪只在登录机上试过。</b>在计算节点上、在检查的沙箱里能不能跟踪，还要确认；不能的话范围退回到全部文件，方案的其余部分不受影响。</li>
+      <li><b>指纹只用 ffmpeg 4.4 试过</b>，对象是 H.264 加 AAC 的 MP4。可变帧率、多个视频流、带透明通道或高位深的像素格式、别的容器，都还没有试。</li>
+      <li><b>没有试过用显卡渲染的工程。</b>显卡上的浮点结果和驱动、型号有关，这类工程很可能过不了“原版渲染两次相同”这一关，那时要用第 7 节第 2 条的办法。</li>
+      <li><b>单元的划分依赖工程的形态。</b>多个程序拼成的管线（那部短片是这样）划分得自然；一个进程从头渲染到尾的工程只能按目录和文件切，定位仍然有效，但作者没有“只跑自己那一段”的重放命令。</li>
+      <li><b>单节点上的用时是估计。</b>那次运行的渲染用了两个节点；一个节点上的时间我是按节点时间折算的，没有实测。</li>
+      <li><b>行数是粗估</b>，没有逐个函数算过。真实运行里暴露出来的问题会增加工作量，前几次都是这样。</li>
+      <li><b>那次标准运行还没有结束。</b>第 1 节的数字是到页面顶部写明的时刻为止的；它之后的结果不影响方案的结构，但如果它最终交付了成片一致的版本，第 1 节第 5 条的措辞要相应调整。</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h3>数字的出处</h3>
+    <div class="scroll"><table class="fixed c2">
+      <thead><tr><th>数字</th><th>怎样得到的</th></tr></thead>
+      <tbody>
+        <tr><td class="id">第 1 节的时间线、次数、token 数</td><td>那次运行的作业记录（操作日志、事件、基线结果、范围试验记录、每次作者调用的记录）、主持它的智能体的会话记录、调度器的记账。只读。渲染次数和检查的对应关系有一部分是按先后顺序和时长推断的</td></tr>
+        <tr><td class="id">98.5%、1.15%、74.4%、4%</td><td>作业的规划记录和第一次比较的记录里的字段</td></tr>
+        <tr><td class="id">8.1% 的重复文件</td><td>对规划记录里每个文件的 SHA-256 分组统计：25 组、51 个文件、61,832 个 token</td></tr>
+        <tr><td class="id">代码位置</td><td>公开仓库 <code>main</code> 的 <code>406c2eb1</code>。三份分区域的代码清点（流程和选择、检查和基线、重写和修复），每份都带文件和行号；其中由代码推断出来而不是直接读到的结论，在清点里做了标记，在这一页里只用作“原因在哪”的说明</td></tr>
+        <tr><td class="id">实验一到五</td><td>登录机，4 核，系统自带的 ffmpeg 4.4.2 和 strace 5.16。实验一、二用那部短片已有的三份成片（只读）；实验三到五用合成的视频和一个极小的样例工程。脚本、样例工程和输出都留在方案的工作目录里</td></tr>
+        <tr><td class="id">两个仓库的差异</td><td>把两边的 <code>main</code> 取到同一个本地仓库里比较树；没有向任何一边推送</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<footer>
+  <p>这是一份修改方案。没有改动 nanolize 的代码，没有开分支或拉取请求，没有碰那次正在进行的运行。</p>
+  <p>分析的代码：公开仓库 <a href="https://github.com/NVlabs/nanolize">NVlabs/nanolize</a> 的 <code>main</code>，提交 <code>406c2eb1</code>。页面写于 2026-12-14。</p>
+</footer>
+
+
+</div>
+</body>
+</html>
